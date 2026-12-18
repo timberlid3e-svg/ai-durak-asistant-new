@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, codex/floating-advice-ocr-overlay ]
   workflow_dispatch:
 
 jobs:
