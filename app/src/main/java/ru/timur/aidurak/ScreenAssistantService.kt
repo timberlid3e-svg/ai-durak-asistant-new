@@ -183,7 +183,7 @@ class ScreenAssistantService : Service() {
             if (recognizedText == null) {
                 appendLine("Слежу за текстом на экране…")
             } else {
-                appendLine("Карты, найденные в тексте: \${recognizedCards.joinToString().ifBlank { "не найдены" }}")
+                appendLine("Карты, найденные в тексте: ${recognizedCards.joinToString().ifBlank { "не найдены" }}")
                 appendLine("Распознанный текст: $visibleText")
             }
             append("Нажми на окно, чтобы остановить анализ.")
