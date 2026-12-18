@@ -7,8 +7,8 @@
     <application
         android:allowBackup="false"
         android:label="AI Дурак"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
-        android:usesClearTextTraffic="false">
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"> 
+        <!-- Убрали usesClearTextTraffic, чтобы работало на API 26 -->
 
         <activity
             android:name=".MainActivity"
