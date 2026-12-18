@@ -109,7 +109,7 @@ class MainActivity : Activity() {
         val attack = Card.parseMany(attackInput.text.toString())
         val defense = Card.parseMany(defenseInput.text.toString())
         val advice = Strategy.advise(hand, attack, defense, selectedTrump())
-        result.text = "\${advice.title}\n\n\${advice.explanation}\n\nРаспознано в руке: \${hand.joinToString().ifBlank { "нет карт" }}"
+        result.text = "${advice.title}\n\n${advice.explanation}\n\nРаспознано в руке: ${hand.joinToString().ifBlank { "нет карт" }}"
     }
 
     private fun requestCapture() {
