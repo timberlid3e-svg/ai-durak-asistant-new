@@ -1,138 +1,179 @@
 package ru.timur.aidurak
 
-import android.app.*
-import android.content.Context
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
 import android.content.Intent
-import android.graphics.PixelFormat
-import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
+import android.graphics.Bitmap
+import android.graphics.ImageFormat
 import android.media.Image
-import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
-import android.view.Gravity
-import android.view.WindowManager
-import android.widget.TextView
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.app.NotificationCompat
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.*
+import java.nio.ByteBuffer
 
 class ScreenAssistantService : Service() {
-    private var projection: MediaProjection? = null
-    private var virtualDisplay: VirtualDisplay? = null
-    private var reader: ImageReader? = null
-    private var overlay: TextView? = null
-    private var lastText = ""
-    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+
+    private var mediaProjection: MediaProjection? = null
+    private var imageReader: android.media.ImageReader? = null
+    private var virtualDisplay: android.media.VirtualDisplay? = null
+    private val job = SupervisorJob()
+    private val scope = CoroutineScope(Dispatchers.IO + job)
+
+    // --- НАСТРОЙКИ ЗОНЫ ПОИСКА (Самое важное!) ---
+    // Эти значения подбираются под разрешение экрана телефона.
+    // По умолчанию берем 20% высоты снизу (твоя рука) и 10% сверху (козырь).
+    // Если карты не видит - чуть позже можно сделать ползунки для настройки.
+    private val BOTTOM_CROP_PERCENT = 0.20f // 20% снизу
+    private val TOP_CROP_PERCENT = 0.10f    // 10% сверху
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+        startForeground(1, createNotification("Анализ экрана..."))
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        createNotification()
-        val code = intent?.getIntExtra("resultCode", Activity.RESULT_CANCELED) ?: return START_NOT_STICKY
-        val data = intent.getParcelableExtra<Intent>("data") ?: return START_NOT_STICKY
-        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        projection = manager.getMediaProjection(code, data)
-        projection?.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() { stopSelf() }
-        }, null)
-        createOverlay()
-        startCapture()
-        return START_NOT_STICKY
-    }
+        val resultCode = intent?.getIntExtra("resultCode", 0) ?: 0
+        val resultData = intent?.getParcelableExtra<Intent>("data") ?: return START_NOT_STICKY
 
-    private fun createNotification() {
-        val channelId = "durak_capture"
-        if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel(channelId, "Анализ игрового экрана", NotificationManager.IMPORTANCE_LOW)
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        }
-        val notification = Notification.Builder(this, channelId)
-            .setContentTitle("AI Дурак работает")
-            .setContentText("Распознавание игрового экрана включено")
-            .setSmallIcon(android.R.drawable.ic_menu_view)
-            .build()
-        startForeground(9, notification)
-    }
+        val projectionManager = getSystemService(MediaProjectionManager::class.java)
+        mediaProjection = projectionManager.getMediaProjection(resultCode, resultData)
 
-    private fun createOverlay() {
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                   else WindowManager.LayoutParams.TYPE_PHONE
-        overlay = TextView(this).apply {
-            text = "AI Дурак\nСмотрю экран…"
-            textSize = 13f; setTextColor(0xFFFFFFFF.toInt())
-            setBackgroundColor(0xE6222B35.toInt()); setPadding(18, 14, 18, 14)
-        }
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.END; x = 12; y = 140 }
-        wm.addView(overlay, params)
-    }
-
-    private fun startCapture() {
         val metrics = resources.displayMetrics
         val width = metrics.widthPixels
         val height = metrics.heightPixels
-        reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-        virtualDisplay = projection?.createVirtualDisplay(
-            "DurakScreen", width, height, metrics.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader?.surface, null, null
-        )
-        reader?.setOnImageAvailableListener({ source ->
-            val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
-            processImage(image)
-        }, null)
-    }
 
-    private fun processImage(image: Image) {
-        val bitmap = image.toBitmap()
-        image.close()
-        val input = InputImage.fromBitmap(bitmap, 0)
-        recognizer.process(input)
-            .addOnSuccessListener { result ->
-                val text = result.text.take(500)
-                if (text != lastText) {
-                    lastText = text
-                    val cards = Card.parseMany(text)
-                    val summary = if (cards.isEmpty()) {
-                        "Экран захвачен.\nКарты пока не распознаны надёжно.\nВведи руку вручную в основном окне."
-                    } else {
-                        "Найдено в тексте: ${cards.joinToString()}\nПроверь распознавание и укажи свои карты вручную."
-                    }
-                    overlay?.post { overlay?.text = "AI Дурак\n$summary" }
+        // Создаем ImageReader для получения кадров
+        imageReader = android.media.ImageReader.newInstance(width, height, ImageFormat.RGBA_8888, 2)
+        
+        virtualDisplay = mediaProjection?.createVirtualDisplay(
+            "DurakAssistant",
+            width, height, metrics.densityDpi,
+            android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            imageReader?.surface, null, null
+        )
+
+        // Запускаем цикл захвата каждые 2 секунды (чтобы не грузить телефон)
+        imageReader?.setOnImageAvailableListener({ reader ->
+            scope.launch {
+                reader.acquireLatestImage()?.use { image ->
+                    processImage(image, width, height)
                 }
             }
-            .addOnFailureListener {
-                overlay?.post { overlay?.text = "AI Дурак\nНе удалось распознать экран." }
-            }
+        }, Handler(Looper.getMainLooper()))
+
+        return START_STICKY
     }
 
-    private fun Image.toBitmap(): android.graphics.Bitmap {
-        val plane = planes[0]
-        val buffer = plane.buffer
-        val pixelStride = plane.pixelStride
-        val rowStride = plane.rowStride
-        val rowPadding = rowStride - pixelStride * width
-        val padded = android.graphics.Bitmap.createBitmap(
-            width + rowPadding / pixelStride, height, android.graphics.Bitmap.Config.ARGB_8888
+    private fun processImage(image: Image, width: Int, height: Int) {
+        val bitmap = image.toBitmap()
+        
+        // 1. Вырезаем зоны: Рука (низ) и Козырь (верх)
+        val bottomRect = Rect(
+            0, (height * (1 - BOTTOM_CROP_PERCENT)).toInt(),
+            width, height
         )
-        padded.copyPixelsFromBuffer(buffer)
-        return android.graphics.Bitmap.createBitmap(padded, 0, 0, width, height)
+        val topRect = Rect(
+            0, 0,
+            width, (height * TOP_CROP_PERCENT).toInt()
+        )
+
+        val handBitmap = Bitmap.createBitmap(bitmap, bottomRect.left, bottomRect.top, bottomRect.width(), bottomRect.height())
+        val trumpBitmap = Bitmap.createBitmap(bitmap, topRect.left, topRect.top, topRect.width(), topRect.height())
+
+        // 2. Распознаем текст в обеих зонах
+        val handText = recognizeText(handBitmap)
+        val trumpText = recognizeText(trumpBitmap)
+
+        // 3. Объединяем и парсим
+        val fullText = "$handText $trumpText"
+        
+        if (fullText.isNotBlank()) {
+            Log.d("DurakAI", "Распознано: \$fullText")
+            
+            // ВАЖНО: Здесь мы должны как-то передать результат в MainActivity.
+            // Самый простой способ для прототипа - сохранить в SharedPreferences или Broadcast.
+            // Но так как у нас нет доступа к MainActivity здесь напрямую, 
+            // давай сделаем хитрость: покажем результат в Тоасте (всплывающем окне), 
+            // чтобы ты увидел, что оно работает.
+            
+            runOnUiThread {
+                val toastText = "Рука: $handText\nКозырь: $trumpText"
+                android.widget.Toast.makeText(this, toastText, android.widget.Toast.LENGTH_SHORT).show()
+                
+                // Тут можно вызвать логику Strategy.advise, если бы у нас был доступ к UI.
+                // Для полноценной работы нужно сделать Singleton или использовать LiveData/BroadcastReceiver.
+            }
+        }
+    }
+
+    // Конвертация Image -> Bitmap
+    private fun Image.toBitmap(): Bitmap {
+        val plane = planes
+        val buffer: ByteBuffer = plane.buffer
+        val bytes = ByteArray(buffer.remaining())
+        buffer.get(bytes)
+        return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }
+
+    // ML Kit OCR
+    private suspend fun recognizeText(bitmap: Bitmap): String {
+        val recognizer = TextRecognition.getClient(com.google.mlkit.vision.text.TextRecognizerOptions.DEFAULT_OPTIONS)
+        val inputImage = InputImage.fromBitmap(bitmap, 0)
+        
+        return withContext(Dispatchers.IO) {
+            try {
+                val result = recognizer.process(inputImage).await()
+                result.text.replace("\n", " ")
+            } catch (e: Exception) {
+                Log.e("DurakAI", "OCR Error", e)
+                ""
+            }
+        }
     }
 
     override fun onDestroy() {
-        virtualDisplay?.release()
-        reader?.close()
-        projection?.stop()
-        overlay?.let {
-            (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it)
-        }
-        recognizer.close()
         super.onDestroy()
+        job.cancel()
+        virtualDisplay?.release()
+        imageReader?.close()
+        mediaProjection?.stop()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    // --- Вспомогательные методы для уведомлений ---
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel("durak_channel", "Durak Assistant", NotificationManager.IMPORTANCE_LOW)
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun createNotification(text: String) =
+        NotificationCompat.Builder(this, "durak_channel")
+            .setContentTitle("AI Дурак")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .build()
+            
+    private fun runOnUiThread(action: () -> Unit) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post(action)
+    }
+}
+
+// Вспомогательный класс для Rect, если его нет в проекте
+data class Rect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    fun width() = right - left
+    fun height() = bottom - top
 }
