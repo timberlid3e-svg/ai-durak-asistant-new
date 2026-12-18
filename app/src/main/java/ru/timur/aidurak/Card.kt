@@ -33,13 +33,18 @@ data class Card(val rank: Int, val suit: Suit) {
                 .replace("ДАМА", "Д")
                 .replace("КОРОЛЬ", "К")
                 .replace("ТУЗ", "Т")
+                .replace("JACK", "J")
+                .replace("ВАЛЕТ", "В")
+                .replace("QUEEN", "Q")
+                .replace("KING", "K")
+                .replace("ACE", "A")
 
-            val regex = Regex("(10|[6-9]|В|Д|К|Т)\\s*([♠♣♦♥SCDH])")
+            val regex = Regex("(10|[6-9JQKAVДКТ])\\s*([♠♣♦♥SCDH])")
 
             return regex.findAll(normalized)
                 .mapNotNull { m ->
                     val rank = when (m.groupValues[1]) {
-                        "10" -> 10; "В" -> 11; "Д" -> 12; "К" -> 13; "Т" -> 14
+                        "10" -> 10; "J", "В" -> 11; "Q", "Д" -> 12; "K", "К" -> 13; "A", "Т" -> 14
                         else -> m.groupValues[1].toIntOrNull() ?: return@mapNotNull null
                     }
                     val suit = Suit.fromToken(m.groupValues[2]) ?: return@mapNotNull null
