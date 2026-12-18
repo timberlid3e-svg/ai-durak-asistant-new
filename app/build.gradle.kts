@@ -15,14 +15,16 @@ android {
         versionName = "1.0.0"
     }
 
+    buildFeatures {
+        viewBinding = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-
-    kotlinOptions {
-        jvmTarget = "17"
-    }
+    
+    // kotlinOptions больше не нужен в старом виде, настройки берутся из compileOptions
 }
 
 dependencies {
