@@ -137,6 +137,8 @@ class ScreenAssistantService : Service() {
         }
         lastProcessTime = now
 
+        val frameWidth = image.width
+        val frameHeight = image.height
         val inputImage = try {
             InputImage.fromMediaImage(image, 0)
         } catch (e: Exception) {
@@ -148,8 +150,21 @@ class ScreenAssistantService : Service() {
         recognizer.process(inputImage)
             .addOnSuccessListener { result ->
                 val recognizedText = result.text
+                val diagnostics = result.textBlocks
+                    .flatMap { it.lines }
+                    .take(8)
+                    .joinToString("\n") { line ->
+                        val box = line.boundingBox
+                        if (box == null) {
+                            line.text.take(55)
+                        } else {
+                            val x = box.left * 100 / frameWidth
+                            val y = box.top * 100 / frameHeight
+                            "x=${x}%, y=${y}% ${line.text.take(55)}"
+                        }
+                    }
                 Log.d("ScreenAssistant", "Распознано: $recognizedText")
-                refreshOverlay(recognizedText)
+                refreshOverlay(recognizedText, "Кадр ${frameWidth}×${frameHeight}\n$diagnostics")
             }
             .addOnFailureListener { e ->
                 Log.e("ScreenAssistant", "Ошибка распознавания", e)
@@ -160,7 +175,7 @@ class ScreenAssistantService : Service() {
             }
     }
 
-    private fun refreshOverlay(recognizedText: String? = null) {
+    private fun refreshOverlay(recognizedText: String? = null, diagnostics: String? = null) {
         val preferences = getSharedPreferences(MainActivity.PREFERENCES_NAME, MODE_PRIVATE)
         val hand = Card.parseMany(preferences.getString(MainActivity.HAND_KEY, "").orEmpty())
         val attack = Card.parseMany(preferences.getString(MainActivity.ATTACK_KEY, "").orEmpty())
@@ -185,6 +200,9 @@ class ScreenAssistantService : Service() {
             } else {
                 appendLine("Карты, найденные в тексте: ${recognizedCards.joinToString().ifBlank { "не найдены" }}")
                 appendLine("Распознанный текст: $visibleText")
+                appendLine()
+                appendLine("Положение строк:")
+                appendLine(diagnostics ?: "координаты недоступны")
             }
             append("Нажми на окно, чтобы остановить анализ.")
         }
