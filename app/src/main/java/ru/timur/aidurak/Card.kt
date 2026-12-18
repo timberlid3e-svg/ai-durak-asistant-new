@@ -34,7 +34,6 @@ data class Card(val rank: Int, val suit: Suit) {
                 .replace("КОРОЛЬ", "К")
                 .replace("ТУЗ", "Т")
                 .replace("JACK", "J")
-                .replace("ВАЛЕТ", "В")
                 .replace("QUEEN", "Q")
                 .replace("KING", "K")
                 .replace("ACE", "A")
