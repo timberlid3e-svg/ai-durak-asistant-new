@@ -94,15 +94,26 @@ class MainActivity : Activity() {
         0 -> Suit.SPADES; 1 -> Suit.CLUBS; 2 -> Suit.DIAMONDS; else -> Suit.HEARTS
     }
 
+    private fun saveGameState() {
+        getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE).edit()
+            .putString(HAND_KEY, handInput.text.toString())
+            .putString(ATTACK_KEY, attackInput.text.toString())
+            .putString(DEFENSE_KEY, defenseInput.text.toString())
+            .putInt(TRUMP_KEY, trumpSpinner.selectedItemPosition)
+            .apply()
+    }
+
     private fun showAdvice() {
+        saveGameState()
         val hand = Card.parseMany(handInput.text.toString())
         val attack = Card.parseMany(attackInput.text.toString())
         val defense = Card.parseMany(defenseInput.text.toString())
         val advice = Strategy.advise(hand, attack, defense, selectedTrump())
-        result.text = "${advice.title}\n\n${advice.explanation}\n\nРаспознано в руке: ${hand.joinToString().ifBlank { "нет карт" }}"
+        result.text = "\${advice.title}\n\n\${advice.explanation}\n\nРаспознано в руке: \${hand.joinToString().ifBlank { "нет карт" }}"
     }
 
     private fun requestCapture() {
+        saveGameState()
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "Сначала разреши отображение поверх приложений", Toast.LENGTH_LONG).show()
             return
@@ -115,11 +126,20 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == captureRequest && resultCode == RESULT_OK && data != null) {
+            saveGameState()
             val service = Intent(this, ScreenAssistantService::class.java).apply {
                 putExtra("resultCode", resultCode); putExtra("data", data)
             }
             startForegroundService(service)
             Toast.makeText(this, "Захват экрана запущен. Переключись в игру.", Toast.LENGTH_LONG).show()
         }
+    }
+
+    companion object {
+        const val PREFERENCES_NAME = "durak_game_state"
+        const val HAND_KEY = "hand"
+        const val ATTACK_KEY = "attack"
+        const val DEFENSE_KEY = "defense"
+        const val TRUMP_KEY = "trump"
     }
 }
